@@ -361,8 +361,14 @@ describe('useAppStore vector search config normalization', () => {
 
     expect(normalized.vectorSearchConfig).toEqual({
       enabled: true,
+      storageMode: 'cloudflare',
       workerUrl: 'https://worker.example.com',
       authToken: 'worker-token',
+      qdrant: {
+        url: 'http://localhost:6333',
+        apiKey: '',
+        collection: 'github_stars',
+      },
       embeddingConfigId: embeddingConfig.id,
       indexMode: 'description',
       readmeMaxChars: 4096,

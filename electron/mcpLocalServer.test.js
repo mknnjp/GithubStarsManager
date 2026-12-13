@@ -562,3 +562,82 @@ test('Electron vector tools reject malformed worker payloads instead of returnin
     await new Promise((resolve) => workerUpstream.server.close(resolve));
   }
 });
+
+test('Electron vector search uses a Qdrant backend when storageMode is qdrant', async () => {
+  const embeddingUpstream = await listen((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ embeddings: [[0.1, 0.2]] }));
+  });
+  let qdrantRequest = null;
+  const qdrantUpstream = await listen((request, response) => {
+    const chunks = [];
+    request.on('data', (chunk) => chunks.push(chunk));
+    request.on('end', () => {
+      qdrantRequest = {
+        url: request.url,
+        apiKey: request.headers['api-key'],
+        body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+      };
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({
+        result: [
+          { id: 1, score: 0.91, payload: { full_name: 'acme/alpha' } },
+        ],
+      }));
+    });
+  });
+  const mcpPortProbe = await listen((_request, response) => response.end());
+  await new Promise((resolve) => mcpPortProbe.server.close(resolve));
+
+  const state = {
+    config: { enabled: true, host: '127.0.0.1', port: mcpPortProbe.port, token: 'local-token' },
+    snapshot: {
+      repositories: [repo({ id: 1, full_name: 'acme/alpha' })],
+      customCategories: [],
+      releases: [],
+      vectorSearchConfig: {
+        enabled: true,
+        storageMode: 'qdrant',
+        workerUrl: '',
+        authToken: '',
+        qdrant: {
+          url: `http://127.0.0.1:${qdrantUpstream.port}`,
+          apiKey: 'qdrant-secret',
+          collection: 'stars',
+        },
+        searchTopK: 20,
+        embedding: {
+          apiType: 'ollama',
+          baseUrl: `http://127.0.0.1:${embeddingUpstream.port}`,
+          model: 'bge-m3',
+        },
+      },
+    },
+  };
+  const local = createMcpLocalServer(() => state);
+
+  try {
+    const started = await local.start();
+    assert.equal(started.success, true);
+    const response = await postJson(
+      started.url,
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'gsm_vector_search', arguments: { query: 'retrieval', topK: 1 } },
+      },
+      'local-token'
+    );
+    const payload = JSON.parse(response.body.result.content[0].text);
+    assert.deepEqual(payload.matches.map((match) => match.full_name), ['acme/alpha']);
+    assert.equal(qdrantRequest.url, '/collections/stars/points/search');
+    assert.equal(qdrantRequest.apiKey, 'qdrant-secret');
+    assert.deepEqual(qdrantRequest.body.vector, [0.1, 0.2]);
+    assert.equal(qdrantRequest.body.limit, 1);
+  } finally {
+    await local.stop();
+    await new Promise((resolve) => embeddingUpstream.server.close(resolve));
+    await new Promise((resolve) => qdrantUpstream.server.close(resolve));
+  }
+});

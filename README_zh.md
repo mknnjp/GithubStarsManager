@@ -458,6 +458,20 @@ npm run deploy:interactive   # 任意平台通过 npm 启动
 
 </details>
 
+#### 本地 / 自托管 Qdrant（无需 Cloudflare）
+
+在向量搜索设置中将 **存储后端** 切换为 **Qdrant（自托管）**，即可让向量和元数据完全留在自己的基础设施中。
+
+```bash
+# 与现有后端一起启动本地 Qdrant
+docker compose -f docker-compose.yml -f docker-compose.qdrant.yml up -d
+```
+
+- Qdrant 地址：后端与 Qdrant 在同一 Compose 项目中时使用 `http://qdrant:6333`，后端直接运行在宿主机时使用 `http://localhost:6333`。
+- API Key：未开启 Qdrant 认证时留空。
+- 必须运行后端服务，Qdrant 通过受认证的后端 API 访问，搜索请求不会离开你的网络。
+- 切换存储后端不会复制已有向量，切换后请点击 **重建索引**。
+
 > [!WARNING]
 > 更换 Embedding 模型后必须执行 **重建索引**——不同模型生成的向量空间与维度互不兼容。
 

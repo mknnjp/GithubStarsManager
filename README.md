@@ -119,9 +119,9 @@ Stop starring projects and losing them. Everything from AI organization and sema
     <td width="50%" valign="top">
 
 **Semantic Vector Search & "Find Similar"**
-- Powered by [Cloudflare Vectorize](https://developers.cloudflare.com/vectorize/) with a **one-click CLI deploy wizard** (`npm run deploy:vector`) — no dashboard clicking required.
+- Powered by [Cloudflare Vectorize](https://developers.cloudflare.com/vectorize/) with a **one-click CLI deploy wizard** (`npm run deploy:vector`), or by a **self-hosted Qdrant** instance for a fully local stack.
 - Incremental indexing, auto-detected vector dimensions, and **no-reindex reranking** (SiliconFlow `BAAI/bge-reranker-v2-m3` or LLM reranking).
-- Upgraded **3-stage no-vector AI fallback** (query expansion + local lexical recall + LLM selection) when Vectorize isn't enabled, plus **Find similar repositories** on every repo card.
+- Upgraded **3-stage no-vector AI fallback** (query expansion + local lexical recall + LLM selection) when vector search isn't enabled, plus **Find similar repositories** on every repo card.
 
 </td>
   </tr>
@@ -395,7 +395,7 @@ Configure one or more providers in **Settings → AI Config** and test connectio
 
 ### Vector Semantic Search
 
-High-precision natural-language search and **Find similar repositories** powered by [Cloudflare Vectorize](https://developers.cloudflare.com/vectorize/). Your client generates embeddings via your chosen provider, while a minimal Cloudflare Worker proxies vector upsert/query/delete operations.
+High-precision natural-language search and **Find similar repositories** powered by [Cloudflare Vectorize](https://developers.cloudflare.com/vectorize/) or a self-hosted [Qdrant](https://qdrant.tech/) instance. Your client generates embeddings via your chosen provider; vectors are stored either through a minimal Cloudflare Worker proxy or through your own backend.
 
 #### One-Click Interactive Deployment Wizard (Recommended)
 
@@ -435,6 +435,20 @@ See [cloudflare-worker/README.md](cloudflare-worker/README.md) for full wizard d
 | Ollama (local) | `nomic-embed-text` / `bge-m3` | 768 / 1024 |
 | SiliconFlow | `BAAI/bge-large-zh-v1.5` / `BAAI/bge-m3` | 1024 |
 | OpenAI-compatible | Custom model | Custom / Auto-detect |
+
+#### Local / Self-hosted Qdrant (No Cloudflare Required)
+
+Set **Storage backend** to **Qdrant (self-hosted)** in Vector Search settings to keep embeddings, vectors, and metadata entirely on your own infrastructure.
+
+```bash
+# Start a local Qdrant sidecar alongside the existing backend
+docker compose -f docker-compose.yml -f docker-compose.qdrant.yml up -d
+```
+
+- Qdrant URL: `http://qdrant:6333` when the backend runs in the same Compose project, or `http://localhost:6333` when the backend runs on the host.
+- API key: leave empty unless you enabled Qdrant authentication.
+- The backend must be running because Qdrant is accessed through the authenticated backend API. Search requests never leave your network.
+- Existing vectors are not copied between backends; click **Rebuild Index** after switching storage.
 
 > [!WARNING]
 > Changing the embedding model requires clicking **Rebuild Index** — different models produce incompatible vector dimensions.

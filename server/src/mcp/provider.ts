@@ -2,6 +2,7 @@ import { getDb } from '../db/connection.js';
 import { decrypt } from '../services/crypto.js';
 import { config } from '../config.js';
 import { logger } from '../services/logger.js';
+import { QdrantClient } from '../services/qdrantClient.js';
 import {
   type McpRepository,
   type McpSearchFilters,
@@ -239,9 +240,13 @@ export function getVectorAvailability(): VectorAvailability {
   if (!row || !row.enabled) {
     return { available: false, reason: 'vector_search_disabled' };
   }
+  const storageMode = row.storage_mode === 'qdrant' ? 'qdrant' : 'cloudflare';
   const workerUrl = String(row.worker_url || '').trim();
-  if (!workerUrl) {
+  if (storageMode === 'cloudflare' && !workerUrl) {
     return { available: false, reason: 'worker_url_missing' };
+  }
+  if (storageMode === 'qdrant' && !String(row.qdrant_url || '').trim()) {
+    return { available: false, reason: 'qdrant_url_missing' };
   }
   const embeddingId = String(row.embedding_config_id || '').trim();
   if (!embeddingId) {
@@ -259,7 +264,7 @@ export function getVectorAvailability(): VectorAvailability {
   }
   return {
     available: true,
-    workerUrl,
+    workerUrl: storageMode === 'qdrant' ? String(row.qdrant_url || '') : workerUrl,
     embeddingModel: String(emb.model || ''),
   };
 }
@@ -412,16 +417,7 @@ export async function vectorSearch(
     .prepare('SELECT * FROM embedding_configs WHERE id = ?')
     .get(String(vs.embedding_config_id)) as Record<string, unknown>;
 
-  let workerToken = '';
-  if (vs.auth_token_encrypted) {
-    try {
-      workerToken = decrypt(String(vs.auth_token_encrypted), config.encryptionKey);
-    } catch {
-      logger.warn('mcp.vector', 'Failed to decrypt worker auth token');
-      return { available: false, reason: 'worker_token_decrypt_failed' };
-    }
-  }
-
+  const storageMode = vs.storage_mode === 'qdrant' ? 'qdrant' : 'cloudflare';
   const topK = Math.min(50, Math.max(1, opts.topK ?? 20));
   const threshold = opts.threshold ?? 0.35;
   const filtersActive = hasActiveVectorFilters(opts);
@@ -437,46 +433,83 @@ export async function vectorSearch(
     return { available: false, reason: `embedding_failed: ${err instanceof Error ? err.message : String(err)}` };
   }
 
-  const workerUrl = String(vs.worker_url).replace(/\/$/, '');
-  let res: Response;
-  try {
-    res = await fetchWithTimeout(`${workerUrl}/query`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(workerToken ? { Authorization: `Bearer ${workerToken}` } : {}),
-      },
-      body: JSON.stringify({ vector, topK: workerTopK, threshold }),
-    });
-  } catch {
-    // 连接失败 / 15s 超时 abort 都走这里；findSimilarRepositories 依赖本函数
-    // 永不 throw，异常必须折叠进声明的 { available: false } 结果
-    return {
-      available: false,
-      reason: 'worker_query_failed',
+  let matches: Array<{ id: string; score: number; metadata?: Record<string, unknown> }>;
+  if (storageMode === 'qdrant') {
+    let qdrantApiKey = '';
+    if (vs.qdrant_api_key_encrypted) {
+      try {
+        qdrantApiKey = decrypt(String(vs.qdrant_api_key_encrypted), config.encryptionKey);
+      } catch {
+        logger.warn('mcp.vector', 'Failed to decrypt Qdrant API key');
+        return { available: false, reason: 'qdrant_api_key_decrypt_failed' };
+      }
+    }
+    try {
+      const client = new QdrantClient({
+        url: String(vs.qdrant_url || ''),
+        apiKey: qdrantApiKey,
+        collection: String(vs.qdrant_collection || 'github_stars'),
+      });
+      const qdrantMatches = await client.query(vector, { topK: workerTopK, threshold });
+      matches = qdrantMatches.map((match) => ({
+        id: match.id,
+        score: match.score,
+        metadata: match.payload,
+      }));
+    } catch {
+      return { available: false, reason: 'qdrant_query_failed' };
+    }
+  } else {
+    let workerToken = '';
+    if (vs.auth_token_encrypted) {
+      try {
+        workerToken = decrypt(String(vs.auth_token_encrypted), config.encryptionKey);
+      } catch {
+        logger.warn('mcp.vector', 'Failed to decrypt worker auth token');
+        return { available: false, reason: 'worker_token_decrypt_failed' };
+      }
+    }
+    const workerUrl = String(vs.worker_url).replace(/\/$/, '');
+    let res: Response;
+    try {
+      res = await fetchWithTimeout(`${workerUrl}/query`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(workerToken ? { Authorization: `Bearer ${workerToken}` } : {}),
+        },
+        body: JSON.stringify({ vector, topK: workerTopK, threshold }),
+      });
+    } catch {
+      // 连接失败 / 15s 超时 abort 都走这里；findSimilarRepositories 依赖本函数
+      // 永不 throw，异常必须折叠进声明的 { available: false } 结果
+      return {
+        available: false,
+        reason: 'worker_query_failed',
+      };
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      return { available: false, reason: `worker_query_failed: ${res.status} ${text.slice(0, 120)}` };
+    }
+    let data: {
+      matches?: Array<{ id: string; score: number; metadata?: Record<string, unknown> }>;
     };
+    try {
+      data = (await res.json()) as typeof data;
+    } catch {
+      return {
+        available: false,
+        reason: 'worker_query_failed',
+      };
+    }
+    // JSON null / 缺 matches 字段是合法 JSON，res.json() 不会 reject，必须在此
+    // 做结构校验；Electron 端 runVectorSearch 保持相同语义
+    if (!data || !Array.isArray(data.matches)) {
+      return { available: false, reason: 'worker_query_failed' };
+    }
+    matches = data.matches;
   }
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    return { available: false, reason: `worker_query_failed: ${res.status} ${text.slice(0, 120)}` };
-  }
-  let data: {
-    matches?: Array<{ id: string; score: number; metadata?: Record<string, unknown> }>;
-  };
-  try {
-    data = (await res.json()) as typeof data;
-  } catch {
-    return {
-      available: false,
-      reason: 'worker_query_failed',
-    };
-  }
-  // JSON null / 缺 matches 字段是合法 JSON，res.json() 不会 reject，必须在此
-  // 做结构校验；Electron 端 runVectorSearch 保持相同语义
-  if (!data || !Array.isArray(data.matches)) {
-    return { available: false, reason: 'worker_query_failed' };
-  }
-  const matches = data.matches;
   const repos = loadAllRepositories();
   const byId = new Map(repos.map((r) => [String(r.id), r]));
 

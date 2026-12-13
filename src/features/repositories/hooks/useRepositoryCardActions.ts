@@ -8,7 +8,9 @@ import { useDialog } from '../../../hooks/useDialog';
 import { AIService, isAbortError } from '../../../services/aiService';
 import { CrossEncoderReranker } from '../../../services/crossEncoderReranker';
 import { runSimilarRepositoryPipeline } from '../../../services/similarRepositoryPipeline';
-import { EmbeddingClient, VectorSearchService } from '../../../services/vectorSearchService';
+import { EmbeddingClient } from '../../../services/vectorSearchService';
+import { backend } from '../../../services/backendAdapter';
+import { createVectorStore, isVectorStoreConfigured } from '../../../services/vectorStoreFactory';
 import { analyzeRepository, createFailedAnalysisResult } from '../../../services/aiAnalysisHelper';
 import { forceSyncToBackend } from '../../../services/autoSync';
 import { createGitHubApiService } from '../../../services/githubApiFactory';
@@ -154,13 +156,16 @@ export const useRepositoryCardActions = ({
       && !!activeConfig.model
       && (activeConfig.apiType === 'ollama' || !!activeConfig.apiKey);
 
+    const usingQdrant = vectorSearchConfig.storageMode === 'qdrant';
+    const storeConfigured = isVectorStoreConfigured(vectorSearchConfig)
+      && (!usingQdrant || backend.isAvailable);
+
     return (
       vectorSearchConfig.enabled
       && !!vectorSearchStatus?.connected
       && (vectorSearchStatus?.vectorCount ?? 0) > 0
       && configComplete
-      && !!vectorSearchConfig.workerUrl
-      && !!vectorSearchConfig.authToken
+      && storeConfigured
     );
   }, [embeddingConfigs, activeEmbeddingConfig, vectorSearchConfig, vectorSearchStatus]);
 
@@ -349,10 +354,7 @@ export const useRepositoryCardActions = ({
         model: activeConfig.model,
         dimensions: activeConfig.dimensions,
       });
-      const vectorService = new VectorSearchService({
-        workerUrl: vectorSearchConfig.workerUrl,
-        authToken: vectorSearchConfig.authToken,
-      });
+      const vectorService = createVectorStore(vectorSearchConfig);
       // Indexing enriches documents with README text in readme mode. Mirror that
       // source representation for card-level similarity without changing SearchBar.
       const githubApi = githubToken ? createGitHubApiService(githubToken) : null;

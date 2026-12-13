@@ -242,8 +242,14 @@ export const normalizeNumberSet = (value: unknown): Set<number> => {
 // 新安装/重置配置的默认：已是最新格式版本，避免首次增量索引被误判为需要全量重建
 export const defaultVectorSearchConfig: VectorSearchConfig = {
   enabled: false,
+  storageMode: 'cloudflare',
   workerUrl: '',
   authToken: '',
+  qdrant: {
+    url: 'http://localhost:6333',
+    apiKey: '',
+    collection: 'github_stars',
+  },
   embeddingConfigId: '',
   indexMode: 'readme',
   readmeMaxChars: 6000,
@@ -322,6 +328,21 @@ export const isKnownEmbeddingFormatVersion = (value: unknown): value is number =
   && value <= EMBEDDING_FORMAT_VERSION
 );
 
+const normalizeQdrantConfig = (raw: unknown): NonNullable<VectorSearchConfig['qdrant']> => {
+  const fallback = defaultVectorSearchConfig.qdrant!;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...fallback };
+  const value = raw as Record<string, unknown>;
+  return {
+    url: typeof value.url === 'string' && value.url.trim()
+      ? value.url.trim()
+      : fallback.url,
+    apiKey: typeof value.apiKey === 'string' ? value.apiKey : '',
+    collection: typeof value.collection === 'string' && value.collection.trim()
+      ? value.collection.trim()
+      : fallback.collection,
+  };
+};
+
 export const normalizeVectorSearchConfig = (
   raw: unknown,
   embeddingConfigs: unknown
@@ -353,8 +374,10 @@ export const normalizeVectorSearchConfig = (
   return {
     ...defaultVectorSearchConfig,
     enabled: config.enabled === true && hasValidConfig,
+    storageMode: config.storageMode === 'qdrant' ? 'qdrant' : 'cloudflare',
     workerUrl: typeof config.workerUrl === 'string' ? config.workerUrl : defaultVectorSearchConfig.workerUrl,
     authToken: typeof config.authToken === 'string' ? config.authToken : defaultVectorSearchConfig.authToken,
+    qdrant: normalizeQdrantConfig(config.qdrant),
     embeddingConfigId: hasValidConfig ? configId : defaultVectorSearchConfig.embeddingConfigId,
     indexMode: config.indexMode === 'description' ? 'description' : 'readme',
     readmeMaxChars: typeof config.readmeMaxChars === 'number' && config.readmeMaxChars > 0

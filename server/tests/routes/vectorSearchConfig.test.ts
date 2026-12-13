@@ -142,3 +142,60 @@ describe('vector search config route (GET/PUT /api/configs/vector-search)', () =
     expect(p[11]).toBeNull(); // embeddingFormatVersion 0 (invalid) → null
   });
 });
+describe('vector search config Qdrant fields', () => {
+  it('PUT persists storageMode and the Qdrant connection fields', async () => {
+    const capture = capturePut();
+    const res = await request(createTestApp())
+      .put('/api/configs/vector-search')
+      .send({
+        ...fullConfig,
+        storageMode: 'qdrant',
+        qdrant: {
+          url: 'http://qdrant:6333',
+          apiKey: 'qdrant-secret',
+          collection: 'stars',
+        },
+      });
+
+    expect(res.status).toBe(200);
+    const p = capture.params[0];
+    expect(p[14]).toBe('qdrant');
+    expect(p[15]).toBe('http://qdrant:6333');
+    expect(p[16]).toBe('qdrant-secret');
+    expect(p[17]).toBe('stars');
+  });
+
+  it('GET returns Qdrant fields with the API key masked unless decrypt=true', async () => {
+    mockGetReturningRow({
+      id: 'default',
+      enabled: 1,
+      storage_mode: 'qdrant',
+      worker_url: '',
+      auth_token_encrypted: '',
+      qdrant_url: 'http://qdrant:6333',
+      qdrant_api_key_encrypted: 'qdrant-secret',
+      qdrant_collection: 'stars',
+      embedding_config_id: 'emb_test1',
+      index_mode: 'readme',
+      readme_max_chars: 6000,
+      search_threshold: 0.35,
+      search_top_k: 30,
+      enable_hyde: 1,
+      enable_reranking: 1,
+      embedding_format_version: 3,
+      status_json: null,
+      last_sync_at: null,
+    });
+
+    const res = await request(createTestApp()).get('/api/configs/vector-search?decrypt=true');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      storageMode: 'qdrant',
+      qdrant: {
+        url: 'http://qdrant:6333',
+        apiKey: 'qdrant-secret',
+        collection: 'stars',
+      },
+    });
+  });
+});

@@ -218,9 +218,23 @@ export interface VectorizeStatus {
   indexName?: string;
 }
 
+/** Common contract implemented by the Cloudflare Worker and Qdrant backends. */
+export interface VectorStore {
+  upsert(vectors: VectorizeVector[], signal?: AbortSignal): Promise<{ upserted: number }>;
+  query(
+    vector: number[],
+    options?: { topK?: number; threshold?: number },
+    signal?: AbortSignal,
+  ): Promise<VectorQueryResult[]>;
+  delete(ids: string[], signal?: AbortSignal): Promise<{ deleted: number }>;
+  cleanup(keepIds: string[], signal?: AbortSignal): Promise<{ deleted: number }>;
+  getStatus(signal?: AbortSignal): Promise<VectorizeStatus>;
+  testConnection(): Promise<{ success: boolean; vectorCount: number; dimensions: number; error?: string }>;
+}
+
 type VectorSearchServiceConfig = Pick<VectorSearchConfig, 'workerUrl' | 'authToken'>;
 
-export class VectorSearchService {
+export class VectorSearchService implements VectorStore {
   private workerUrl: string;
   private authToken: string;
 
@@ -300,8 +314,8 @@ export class VectorSearchService {
   /**
    * 获取索引状态
    */
-  async getStatus(): Promise<VectorizeStatus> {
-    return this.request<VectorizeStatus>('/status');
+  async getStatus(signal?: AbortSignal): Promise<VectorizeStatus> {
+    return this.request<VectorizeStatus>('/status', {}, signal);
   }
 
   /**
@@ -549,7 +563,7 @@ export async function embedWithFallback(
 export async function indexAllRepos(
   repos: Repository[],
   embeddingClient: EmbeddingClient,
-  vectorService: VectorSearchService,
+  vectorService: Pick<VectorStore, 'upsert'>,
   options: {
     batchSize?: number;
     onProgress?: (progress: IndexProgress) => void;

@@ -71,3 +71,36 @@ describe('buildMcpDataSnapshot', () => {
     expect(snapshot.vectorSearchConfig.authToken).toBe('runtime-token');
   });
 });
+
+describe('buildMcpDataSnapshot Qdrant config', () => {
+  it('carries storage mode and Qdrant runtime config to the Electron MCP server', () => {
+    const snapshot = buildMcpDataSnapshot(
+      {
+        repositories: [repository],
+        customCategories: [],
+        releases: [release],
+        vectorSearchConfig: {
+          ...vectorSearchConfig,
+          storageMode: 'qdrant',
+          qdrant: {
+            url: 'http://127.0.0.1:6333',
+            apiKey: 'qdrant-secret',
+            collection: 'stars',
+          },
+        },
+        embeddingConfigs: [embedding],
+        activeEmbeddingConfig: 'embedding-1',
+      },
+      '2026-09-05T00:00:00.000Z'
+    );
+
+    expect(snapshot.vectorSearchConfig).toMatchObject({
+      storageMode: 'qdrant',
+      qdrant: {
+        url: 'http://127.0.0.1:6333',
+        apiKey: 'qdrant-secret',
+        collection: 'stars',
+      },
+    });
+  });
+});

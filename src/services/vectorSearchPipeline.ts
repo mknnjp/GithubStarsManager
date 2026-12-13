@@ -1,6 +1,6 @@
 import type { EmbeddingConfig, Repository, VectorSearchConfig } from '../types';
 import { AIService, isAbortError } from './aiService';
-import type { EmbeddingClient, VectorQueryResult, VectorSearchService } from './vectorSearchService';
+import type { EmbeddingClient, VectorQueryResult, VectorStore } from './vectorSearchService';
 import {
   buildCrossEncoderDocument,
   deriveRepoKind,
@@ -613,7 +613,7 @@ export interface RunVectorSearchPipelineOptions {
   embeddingConfig: EmbeddingConfig;
   aiService: AIService | null;
   embeddingClient: EmbeddingClient;
-  vectorService: VectorSearchService;
+  vectorService: VectorStore;
   crossEncoder: CrossEncoderReranker | null;
   signal: AbortSignal;
   onPhase?: (phase: 'analyzing' | 'embedding' | 'recalling' | 'reranking') => void;

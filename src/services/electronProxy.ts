@@ -61,8 +61,14 @@ export interface DiagnosticsElectronAPI {
 /** Secrets stay in main-process memory only (IPC snapshot); not written to disk by MCP server. */
 export interface McpVectorRuntimeConfig {
   enabled: boolean;
+  storageMode?: 'cloudflare' | 'qdrant';
   workerUrl: string;
   authToken: string;
+  qdrant?: {
+    url: string;
+    apiKey: string;
+    collection: string;
+  };
   searchThreshold?: number;
   searchTopK?: number;
   embedding: Pick<

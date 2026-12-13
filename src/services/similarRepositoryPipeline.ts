@@ -22,7 +22,7 @@ import {
   buildEmbeddingText,
   type EmbeddingClient,
   type VectorQueryResult,
-  type VectorSearchService,
+  type VectorStore,
 } from './vectorSearchService';
 
 const README_TIMEOUT_MS = 5000;
@@ -48,7 +48,7 @@ export interface RunSimilarRepositoryPipelineOptions {
   embeddingConfig: EmbeddingConfig;
   aiService: AIService | null;
   embeddingClient: EmbeddingClient;
-  vectorService: VectorSearchService;
+  vectorService: VectorStore;
   crossEncoder: CrossEncoderReranker | null;
   readmeFetcher?: (
     owner: string,

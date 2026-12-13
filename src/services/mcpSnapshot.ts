@@ -27,8 +27,14 @@ export function buildMcpDataSnapshot(
     releases: state.releases,
     vectorSearchConfig: {
       enabled: !!vectorSearchConfig.enabled,
+      storageMode: vectorSearchConfig.storageMode === 'qdrant' ? 'qdrant' : 'cloudflare',
       workerUrl: vectorSearchConfig.workerUrl || '',
       authToken: vectorSearchConfig.authToken || '',
+      qdrant: {
+        url: vectorSearchConfig.qdrant?.url || '',
+        apiKey: vectorSearchConfig.qdrant?.apiKey || '',
+        collection: vectorSearchConfig.qdrant?.collection || 'github_stars',
+      },
       searchThreshold: vectorSearchConfig.searchThreshold,
       searchTopK: vectorSearchConfig.searchTopK,
       embedding: embedding

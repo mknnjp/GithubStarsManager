@@ -1,0 +1,18 @@
+# Optional Qdrant sidecar for local/self-hosted vector search.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.qdrant.yml up -d
+#
+# Then set Vector Search -> Storage backend to Qdrant with URL
+# http://qdrant:6333 (or http://localhost:6333 when the backend runs on the host).
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    restart: unless-stopped
+
+volumes:
+  qdrant-data:
