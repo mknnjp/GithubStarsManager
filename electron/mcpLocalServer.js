@@ -26,9 +26,14 @@ function getVectorAvailability(snapshot) {
   if (!vs || !vs.enabled) {
     return { available: false, reason: 'vector_search_disabled' };
   }
+  const storageMode = vs.storageMode === 'qdrant' ? 'qdrant' : 'cloudflare';
   const workerUrl = String(vs.workerUrl || '').trim();
-  if (!workerUrl) {
+  const qdrantUrl = String(vs.qdrant?.url || '').trim();
+  if (storageMode === 'cloudflare' && !workerUrl) {
     return { available: false, reason: 'worker_url_missing' };
+  }
+  if (storageMode === 'qdrant' && !qdrantUrl) {
+    return { available: false, reason: 'qdrant_url_missing' };
   }
   const emb = vs.embedding;
   if (!emb || !emb.model) {
@@ -42,7 +47,8 @@ function getVectorAvailability(snapshot) {
     available: true,
     reason: null,
     embeddingModel: emb.model,
-    workerUrl,
+    workerUrl: storageMode === 'qdrant' ? qdrantUrl : workerUrl,
+    storageMode,
   };
 }
 
@@ -152,6 +158,40 @@ async function embedQuery(text, emb) {
   return data.data[0].embedding;
 }
 
+async function queryQdrant(vs, vector, topK, threshold) {
+  const baseUrl = String(vs.qdrant?.url || '').trim().replace(/\/+$/, '');
+  if (!baseUrl) throw new Error('Qdrant URL missing');
+  const collection = String(vs.qdrant?.collection || 'github_stars').trim() || 'github_stars';
+  const apiKey = String(vs.qdrant?.apiKey || '').trim();
+  const res = await fetchWithTimeout(
+    `${baseUrl}/collections/${encodeURIComponent(collection)}/points/search`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiKey ? { 'api-key': apiKey } : {}),
+      },
+      body: JSON.stringify({
+        vector,
+        limit: Math.max(1, Math.min(Number(topK) || 20, 100)),
+        score_threshold: threshold,
+        with_payload: true,
+      }),
+    },
+  );
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Qdrant query failed: ${res.status} ${text.slice(0, 120)}`);
+  }
+  const data = await res.json();
+  if (!Array.isArray(data?.result)) throw new Error('Qdrant returned an invalid response');
+  return data.result.map((point) => ({
+    id: String(point.id),
+    score: Number(point.score),
+    metadata: point.payload || {},
+  }));
+}
+
 async function runVectorSearch(query, args, snapshot) {
   const availability = getVectorAvailability(snapshot);
   if (!availability.available) {
@@ -180,52 +220,62 @@ async function runVectorSearch(query, args, snapshot) {
     };
   }
 
-  const workerUrl = String(vs.workerUrl).replace(/\/$/, '');
-  const workerToken = vs.authToken || '';
-  let res;
-  try {
-    res = await fetchWithTimeout(`${workerUrl}/query`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(workerToken ? { Authorization: `Bearer ${workerToken}` } : {}),
-      },
-      body: JSON.stringify({ vector, topK: workerTopK, threshold }),
-    });
-  } catch {
-    return {
-      available: false,
-      reason: 'worker_query_failed',
-    };
-  }
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    return {
-      available: false,
-      reason: `worker_query_failed: ${res.status} ${errText.slice(0, 120)}`,
-    };
-  }
+  const storageMode = vs.storageMode === 'qdrant' ? 'qdrant' : 'cloudflare';
+  let matches;
+  if (storageMode === 'qdrant') {
+    try {
+      matches = await queryQdrant(vs, vector, workerTopK, threshold);
+    } catch {
+      return { available: false, reason: 'qdrant_query_failed' };
+    }
+  } else {
+    const workerUrl = String(vs.workerUrl).replace(/\/$/, '');
+    const workerToken = vs.authToken || '';
+    let res;
+    try {
+      res = await fetchWithTimeout(`${workerUrl}/query`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(workerToken ? { Authorization: `Bearer ${workerToken}` } : {}),
+        },
+        body: JSON.stringify({ vector, topK: workerTopK, threshold }),
+      });
+    } catch {
+      return {
+        available: false,
+        reason: 'worker_query_failed',
+      };
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return {
+        available: false,
+        reason: `worker_query_failed: ${res.status} ${errText.slice(0, 120)}`,
+      };
+    }
 
-  let data;
-  try {
-    data = await res.json();
-  } catch {
-    // 200 但响应体不是合法 JSON（如网关错误页）；findSimilarRepositories 依赖
-    // runVectorSearch 永不 throw，异常必须折叠进声明的 { available: false } 结果
-    return {
-      available: false,
-      reason: 'worker_query_failed',
-    };
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      // 200 但响应体不是合法 JSON（如网关错误页）；findSimilarRepositories 依赖
+      // runVectorSearch 永不 throw，异常必须折叠进声明的 { available: false } 结果
+      return {
+        available: false,
+        reason: 'worker_query_failed',
+      };
+    }
+    // 与 server/src/mcp/provider.ts 相同的结构校验：JSON null / matches 非数组
+    // 不静默转空结果，统一返回声明的 unavailable 结果
+    if (!data || !Array.isArray(data.matches)) {
+      return {
+        available: false,
+        reason: 'worker_query_failed',
+      };
+    }
+    matches = data.matches;
   }
-  // 与 server/src/mcp/provider.ts 相同的结构校验：JSON null / matches 非数组
-  // 不静默转空结果，统一返回声明的 unavailable 结果
-  if (!data || !Array.isArray(data.matches)) {
-    return {
-      available: false,
-      reason: 'worker_query_failed',
-    };
-  }
-  const matches = data.matches;
   const repos = Array.isArray(snapshot?.repositories) ? snapshot.repositories : [];
   const byId = new Map(repos.map((r) => [String(r.id), r]));
 

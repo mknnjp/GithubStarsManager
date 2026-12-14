@@ -26,6 +26,7 @@ import proxyRouter from './routes/proxy.js';
 import xtweetRouter from './routes/xtweet.js';
 import telegramRouter from './routes/telegram.js';
 import logsRouter from './routes/logs.js';
+import vectorsRouter from './routes/vectors.js';
 import mcpAdminRouter from './routes/mcp.js';
 import { mountMcpRoutes } from './mcp/http.js';
 
@@ -223,6 +224,10 @@ export function createApp(): express.Express {
 
   // Wave 4: Logs route
   app.use(logsRouter);
+
+  // Local/self-hosted vector store (Qdrant). Authenticated by the /api
+  // middleware above and never exposed without the backend API secret.
+  app.use(vectorsRouter);
 
   // MCP admin API (protected by API_SECRET via /api middleware above)
   app.use(mcpAdminRouter);

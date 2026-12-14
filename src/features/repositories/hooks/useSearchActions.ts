@@ -4,9 +4,11 @@ import { useShallow } from 'zustand/react/shallow';
 import type { Category, Repository } from '../../../types';
 import { useAppStore, getAllCategories } from '../../../store/useAppStore';
 import { AIService, isAbortError } from '../../../services/aiService';
-import { EmbeddingClient, VectorSearchService } from '../../../services/vectorSearchService';
+import { EmbeddingClient } from '../../../services/vectorSearchService';
 import { CrossEncoderReranker } from '../../../services/crossEncoderReranker';
 import { runVectorSearchPipeline } from '../../../services/vectorSearchPipeline';
+import { backend } from '../../../services/backendAdapter';
+import { createVectorStore, isVectorStoreConfigured } from '../../../services/vectorStoreFactory';
 import { createGitHubApiService, createGitHubListsApiService } from '../../../services/githubApiFactory';
 import { forceSyncToBackend } from '../../../services/autoSync';
 import { useDialog } from '../../../hooks/useDialog';
@@ -376,11 +378,15 @@ export const useSearchActions = (): SearchActions => {
       const vsConfig = useAppStore.getState().vectorSearchConfig;
       const embConfigs = useAppStore.getState().embeddingConfigs;
       const activeEmbConfig = embConfigs.find(c => c.id === vsConfig?.embeddingConfigId);
+      const usingQdrant = vsConfig?.storageMode === 'qdrant';
+      const vectorBackendReady = usingQdrant
+        ? backend.isAvailable && isVectorStoreConfigured(vsConfig)
+        : isVectorStoreConfigured(vsConfig);
 
-      if (vsConfig?.enabled && vsConfig?.workerUrl && activeEmbConfig) {
+      if (vsConfig?.enabled && vectorBackendReady && activeEmbConfig) {
         try {
           const embeddingClient = new EmbeddingClient(activeEmbConfig);
-          const vectorService = new VectorSearchService(vsConfig);
+          const vectorService = createVectorStore(vsConfig);
           const aiConfig = aiConfigs.find(config => config.id === activeAIConfig);
           const aiService = aiConfig
             && (vsConfig.enableHyDE !== false || vsConfig.enableReranking !== false)

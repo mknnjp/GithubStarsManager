@@ -87,6 +87,13 @@ export const VectorSearchSettings: React.FC<VectorSearchSettingsProps> = ({ t })
   const [showApiKey, setShowApiKey] = useState(false);
   const [formWorkerUrl, setFormWorkerUrl] = useState(vectorSearchConfig.workerUrl || '');
   const [formAuthToken, setFormAuthToken] = useState(vectorSearchConfig.authToken || '');
+  const [formStorageMode, setFormStorageMode] = useState<'cloudflare' | 'qdrant'>(
+    vectorSearchConfig.storageMode === 'qdrant' ? 'qdrant' : 'cloudflare',
+  );
+  const [formQdrantUrl, setFormQdrantUrl] = useState(vectorSearchConfig.qdrant?.url || 'http://localhost:6333');
+  const [formQdrantApiKey, setFormQdrantApiKey] = useState(vectorSearchConfig.qdrant?.apiKey || '');
+  const [formQdrantCollection, setFormQdrantCollection] = useState(vectorSearchConfig.qdrant?.collection || 'github_stars');
+  const [showQdrantApiKey, setShowQdrantApiKey] = useState(false);
   const [showAuthToken, setShowAuthToken] = useState(false);
   const [formIndexMode, setFormIndexMode] = useState<'description' | 'readme'>(vectorSearchConfig.indexMode || 'readme');
   const [formReadmeMaxChars, setFormReadmeMaxChars] = useState(vectorSearchConfig.readmeMaxChars || 6000);
@@ -113,7 +120,18 @@ export const VectorSearchSettings: React.FC<VectorSearchSettingsProps> = ({ t })
   React.useEffect(() => {
     setFormWorkerUrl(vectorSearchConfig.workerUrl);
     setFormAuthToken(vectorSearchConfig.authToken);
-  }, [vectorSearchConfig.workerUrl, vectorSearchConfig.authToken]);
+    setFormStorageMode(vectorSearchConfig.storageMode === 'qdrant' ? 'qdrant' : 'cloudflare');
+    setFormQdrantUrl(vectorSearchConfig.qdrant?.url || 'http://localhost:6333');
+    setFormQdrantApiKey(vectorSearchConfig.qdrant?.apiKey || '');
+    setFormQdrantCollection(vectorSearchConfig.qdrant?.collection || 'github_stars');
+  }, [
+    vectorSearchConfig.workerUrl,
+    vectorSearchConfig.authToken,
+    vectorSearchConfig.storageMode,
+    vectorSearchConfig.qdrant?.url,
+    vectorSearchConfig.qdrant?.apiKey,
+    vectorSearchConfig.qdrant?.collection,
+  ]);
 
   const handleSaveEmbeddingConfig = () => {
     const configData = { name: `${formApiType} Embedding`, apiType: formApiType, baseUrl: formBaseUrl, apiKey: formApiKey, model: formModel, dimensions: formDimensions };
@@ -127,7 +145,7 @@ export const VectorSearchSettings: React.FC<VectorSearchSettingsProps> = ({ t })
     setTimeout(() => setEmbeddingSaved(false), 2000);
   };
   const handleSaveWorkerConfig = () => {
-    if (formWorkerUrl.trim()) {
+    if (formStorageMode === 'cloudflare' && formWorkerUrl.trim()) {
       const conflict = findConflictingVectorProfile(formWorkerUrl);
       if (conflict) {
         toast(
@@ -140,28 +158,76 @@ export const VectorSearchSettings: React.FC<VectorSearchSettingsProps> = ({ t })
       }
     }
     setVectorSearchConfig({
-      workerUrl: formWorkerUrl, authToken: formAuthToken, embeddingConfigId: activeEmbeddingConfig || '',
-      indexMode: formIndexMode, readmeMaxChars: formReadmeMaxChars, searchThreshold: formSearchThreshold,
-      searchTopK: formSearchTopK, enableHyDE: formEnableHyDE, enableReranking: formEnableReranking,
+      storageMode: formStorageMode,
+      workerUrl: formWorkerUrl,
+      authToken: formAuthToken,
+      qdrant: {
+        url: formQdrantUrl,
+        apiKey: formQdrantApiKey,
+        collection: formQdrantCollection,
+      },
+      embeddingConfigId: activeEmbeddingConfig || '',
+      indexMode: formIndexMode,
+      readmeMaxChars: formReadmeMaxChars,
+      searchThreshold: formSearchThreshold,
+      searchTopK: formSearchTopK,
+      enableHyDE: formEnableHyDE,
+      enableReranking: formEnableReranking,
     });
     setWorkerSaved(true);
     setTimeout(() => setWorkerSaved(false), 2000);
   };
-  const draft = () => ({ apiType: formApiType, baseUrl: formBaseUrl, apiKey: formApiKey, model: formModel, dimensions: formDimensions, workerUrl: formWorkerUrl, authToken: formAuthToken, indexMode: formIndexMode, readmeMaxChars: formReadmeMaxChars });
+  const draft = () => ({
+    apiType: formApiType,
+    baseUrl: formBaseUrl,
+    apiKey: formApiKey,
+    model: formModel,
+    dimensions: formDimensions,
+    storageMode: formStorageMode,
+    workerUrl: formWorkerUrl,
+    authToken: formAuthToken,
+    qdrant: {
+      url: formQdrantUrl,
+      apiKey: formQdrantApiKey,
+      collection: formQdrantCollection,
+    },
+    indexMode: formIndexMode,
+    readmeMaxChars: formReadmeMaxChars,
+  });
   const handleTestEmbedding = () => testEmbedding(draft());
-  const handleTestWorker = () => testWorker({ workerUrl: formWorkerUrl, authToken: formAuthToken });
+  const handleTestWorker = () => testWorker({
+    storageMode: formStorageMode,
+    workerUrl: formWorkerUrl,
+    authToken: formAuthToken,
+    qdrant: {
+      url: formQdrantUrl,
+      apiKey: formQdrantApiKey,
+      collection: formQdrantCollection,
+    },
+  });
   const handleRebuildIndex = () => rebuildIndex(draft());
   const handleIncrementalIndex = () => incrementalIndex(draft());
   const handleAbortIndexing = () => abortIndexing();
   const { isIndexing, phase, phaseDone, phaseTotal, result: indexResult } = vectorIndexingState;
   const hasWorkerUrlConflict = Boolean(formWorkerUrl.trim() && findConflictingVectorProfile(formWorkerUrl));
-  const isConfigComplete = !!(activeConfig && formBaseUrl && formModel && (formApiType === 'ollama' || formApiKey) && formWorkerUrl && formAuthToken && !hasWorkerUrlConflict);
+  const isConfigComplete = (() => {
+    const embeddingComplete = !!(
+      activeConfig && formBaseUrl && formModel && (formApiType === 'ollama' || formApiKey)
+    );
+    if (!embeddingComplete) return false;
+    if (formStorageMode === 'qdrant') {
+      return Boolean(formQdrantUrl.trim() && formQdrantCollection.trim());
+    }
+    return Boolean(formWorkerUrl && formAuthToken && !hasWorkerUrlConflict);
+  })();
 
   return (
     <SettingsPageStack>
       <SettingsSection
         title={t('vectorSearchSettings.vector-semantic-search')}
-        description={t('vectorSearchSettings.semantic-search-powered-by-cloudflare-vectorize')}
+        description={vectorSearchConfig.storageMode === 'qdrant'
+          ? t('vectorSearchSettings.qdrant-semantic-search-description')
+          : t('vectorSearchSettings.semantic-search-powered-by-cloudflare-vectorize')}
       >
         <SettingsCard>
           <SettingsRow
@@ -432,46 +498,120 @@ export const VectorSearchSettings: React.FC<VectorSearchSettingsProps> = ({ t })
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title={t('vectorSearchSettings.cloudflare-vectorize-connection')}>
+      <SettingsSection title={t('vectorSearchSettings.vector-storage')}>
         <SettingsCard className="space-y-4 p-3.5">
           <div>
-            <label htmlFor="vectorize-worker-url" className="mb-1.5 block text-label font-medium text-foreground">
-              {t('vectorSearchSettings.worker-url')}
-            </label>
-            <Input
-              id="vectorize-worker-url"
-              type="text"
-              value={formWorkerUrl}
-              onChange={(e) => setFormWorkerUrl(e.target.value)}
-              placeholder="https://github-stars-vectorize.your-name.workers.dev"
-            />
+            <span className="mb-1.5 block text-label font-medium text-foreground">
+              {t('vectorSearchSettings.storage-backend')}
+            </span>
+            <Tabs
+              value={formStorageMode}
+              onValueChange={(value) => setFormStorageMode(value === 'qdrant' ? 'qdrant' : 'cloudflare')}
+            >
+              <TabsList>
+                <TabsTrigger value="cloudflare">{t('vectorSearchSettings.storage-cloudflare')}</TabsTrigger>
+                <TabsTrigger value="qdrant">{t('vectorSearchSettings.storage-qdrant')}</TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
-          <div>
-            <label htmlFor="vectorize-auth-token" className="mb-1.5 block text-label font-medium text-foreground">
-              {t('vectorSearchSettings.auth-token')}
-            </label>
-            <div className="relative">
-              <Input
-                id="vectorize-auth-token"
-                type={showAuthToken ? 'text' : 'password'}
-                value={formAuthToken}
-                onChange={(e) => setFormAuthToken(e.target.value)}
-                placeholder={t('vectorSearchSettings.worker-authentication-token')}
-                className="pr-9"
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={showAuthToken ? t('vectorSearchSettings.hide-auth-token') : t('vectorSearchSettings.show-auth-token')}
-                onClick={() => setShowAuthToken(!showAuthToken)}
-                className="absolute right-1 top-1/2 -translate-y-1/2 text-secondary"
-              >
-                {showAuthToken ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-              </Button>
-            </div>
-          </div>
+          {formStorageMode === 'qdrant' ? (
+            <>
+              <div>
+                <label htmlFor="qdrant-url" className="mb-1.5 block text-label font-medium text-foreground">
+                  {t('vectorSearchSettings.qdrant-url')}
+                </label>
+                <Input
+                  id="qdrant-url"
+                  type="text"
+                  value={formQdrantUrl}
+                  onChange={(e) => setFormQdrantUrl(e.target.value)}
+                  placeholder="http://localhost:6333"
+                />
+              </div>
+              <div>
+                <label htmlFor="qdrant-api-key" className="mb-1.5 block text-label font-medium text-foreground">
+                  {t('vectorSearchSettings.qdrant-api-key')}
+                </label>
+                <div className="relative">
+                  <Input
+                    id="qdrant-api-key"
+                    type={showQdrantApiKey ? 'text' : 'password'}
+                    value={formQdrantApiKey}
+                    onChange={(e) => setFormQdrantApiKey(e.target.value)}
+                    placeholder={t('vectorSearchSettings.qdrant-api-key-placeholder')}
+                    className="pr-9"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={showQdrantApiKey ? t('vectorSearchSettings.hide-auth-token') : t('vectorSearchSettings.show-auth-token')}
+                    onClick={() => setShowQdrantApiKey(!showQdrantApiKey)}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 text-secondary"
+                  >
+                    {showQdrantApiKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                  </Button>
+                </div>
+              </div>
+              <div>
+                <label htmlFor="qdrant-collection" className="mb-1.5 block text-label font-medium text-foreground">
+                  {t('vectorSearchSettings.qdrant-collection')}
+                </label>
+                <Input
+                  id="qdrant-collection"
+                  type="text"
+                  value={formQdrantCollection}
+                  onChange={(e) => setFormQdrantCollection(e.target.value)}
+                  placeholder="github_stars"
+                />
+              </div>
+              <p className="text-label-sm text-secondary">
+                {t('vectorSearchSettings.qdrant-setup-hint')}
+              </p>
+            </>
+          ) : (
+            <>
+              <div>
+                <label htmlFor="vectorize-worker-url" className="mb-1.5 block text-label font-medium text-foreground">
+                  {t('vectorSearchSettings.worker-url')}
+                </label>
+                <Input
+                  id="vectorize-worker-url"
+                  type="text"
+                  value={formWorkerUrl}
+                  onChange={(e) => setFormWorkerUrl(e.target.value)}
+                  placeholder="https://github-stars-vectorize.your-name.workers.dev"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="vectorize-auth-token" className="mb-1.5 block text-label font-medium text-foreground">
+                  {t('vectorSearchSettings.auth-token')}
+                </label>
+                <div className="relative">
+                  <Input
+                    id="vectorize-auth-token"
+                    type={showAuthToken ? 'text' : 'password'}
+                    value={formAuthToken}
+                    onChange={(e) => setFormAuthToken(e.target.value)}
+                    placeholder={t('vectorSearchSettings.worker-authentication-token')}
+                    className="pr-9"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={showAuthToken ? t('vectorSearchSettings.hide-auth-token') : t('vectorSearchSettings.show-auth-token')}
+                    onClick={() => setShowAuthToken(!showAuthToken)}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 text-secondary"
+                  >
+                    {showAuthToken ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
 
           <div>
             <Button
@@ -479,10 +619,13 @@ export const VectorSearchSettings: React.FC<VectorSearchSettingsProps> = ({ t })
               variant="primary"
               size="md"
               onClick={handleTestWorker}
-              disabled={testingWorker || !formWorkerUrl}
+              disabled={
+                testingWorker
+                || (formStorageMode === 'qdrant' ? !formQdrantUrl : !formWorkerUrl)
+              }
             >
               {testingWorker ? <Loader2 className="size-4 animate-spin" /> : <Zap className="size-4" />}
-              <span>{t('vectorSearchSettings.test-worker-connection')}</span>
+              <span>{t('vectorSearchSettings.test-vector-store-connection')}</span>
             </Button>
           </div>
 
@@ -725,10 +868,12 @@ export const VectorSearchSettings: React.FC<VectorSearchSettingsProps> = ({ t })
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection
-        title={t('vectorSearchSettings.delete-index')}
-        description={t('vectorSearchSettings.if-you-changed-the-embedding-model-different-dim')}
-      >
+      {formStorageMode === 'cloudflare' && (
+        <>
+          <SettingsSection
+            title={t('vectorSearchSettings.delete-index')}
+            description={t('vectorSearchSettings.if-you-changed-the-embedding-model-different-dim')}
+          >
         <SettingsCard className="space-y-3 p-3.5">
           <div className="flex flex-wrap gap-2">
             <Button
@@ -912,6 +1057,8 @@ export const VectorSearchSettings: React.FC<VectorSearchSettingsProps> = ({ t })
           </div>
         </SettingsCard>
       </SettingsSection>
+        </>
+      )}
     </SettingsPageStack>
   );
 };

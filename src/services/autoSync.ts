@@ -168,8 +168,12 @@ export function vectorSearchFingerprint(config: unknown): string {
   const c = (config ?? {}) as Record<string, unknown>;
   return quickHash({
     enabled: !!c.enabled,
+    storageMode: c.storageMode ?? 'cloudflare',
     workerUrl: c.workerUrl ?? '',
     authToken: c.authToken ?? '',
+    qdrantUrl: ((c.qdrant ?? {}) as Record<string, unknown>).url ?? '',
+    qdrantApiKey: ((c.qdrant ?? {}) as Record<string, unknown>).apiKey ?? '',
+    qdrantCollection: ((c.qdrant ?? {}) as Record<string, unknown>).collection ?? 'github_stars',
     embeddingConfigId: c.embeddingConfigId ?? '',
     indexMode: c.indexMode ?? 'readme',
     readmeMaxChars: c.readmeMaxChars ?? 6000,
@@ -197,8 +201,16 @@ export function shouldPreserveLocalVectorSearch(
   if (!isFirstSync) return false;
   const b = (backendConfig ?? {}) as Record<string, unknown>;
   const l = (localConfig ?? {}) as Record<string, unknown>;
-  const backendEmpty = !b.enabled && !b.workerUrl && !b.embeddingConfigId;
-  const localConfigured = !!(l.enabled || l.workerUrl || l.embeddingConfigId);
+  const backendEmpty = !b.enabled
+    && !b.workerUrl
+    && !((b.qdrant as Record<string, unknown> | undefined)?.url)
+    && !b.embeddingConfigId;
+  const localConfigured = !!(
+    l.enabled
+    || l.workerUrl
+    || (l.qdrant as Record<string, unknown> | undefined)?.url
+    || l.embeddingConfigId
+  );
   return backendEmpty && localConfigured;
 }
 

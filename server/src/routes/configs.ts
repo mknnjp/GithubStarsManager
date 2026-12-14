@@ -688,7 +688,20 @@ router.get('/api/configs/vector-search', (req, res) => {
     const row = db.prepare('SELECT * FROM vector_search_configs WHERE id = ?').get('default') as Record<string, unknown> | undefined;
 
     if (!row) {
-      res.json({ enabled: false, workerUrl: '', authToken: '', embeddingConfigId: '', indexMode: 'readme', readmeMaxChars: 6000, searchThreshold: 0.35, searchTopK: 30, enableHyDE: true, enableReranking: true });
+      res.json({
+        enabled: false,
+        storageMode: 'cloudflare',
+        workerUrl: '',
+        authToken: '',
+        qdrant: { url: '', apiKey: '', collection: 'github_stars' },
+        embeddingConfigId: '',
+        indexMode: 'readme',
+        readmeMaxChars: 6000,
+        searchThreshold: 0.35,
+        searchTopK: 30,
+        enableHyDE: true,
+        enableReranking: true,
+      });
       return;
     }
 
@@ -704,6 +717,18 @@ router.get('/api/configs/vector-search', (req, res) => {
       authTokenStatus = result.status;
     }
 
+    let qdrantApiKey = '';
+    let qdrantApiKeyStatus: SecretStatus = 'empty';
+    if (row.qdrant_api_key_encrypted) {
+      const result = getMaskedSecretResult({
+        encryptedValue: row.qdrant_api_key_encrypted,
+        encryptionKey: config.encryptionKey,
+        kind: 'AI API key',
+      });
+      qdrantApiKey = shouldDecrypt ? result.decryptedValue : maskApiKey(result.decryptedValue);
+      qdrantApiKeyStatus = result.status;
+    }
+
     let status = undefined;
     if (row.status_json && typeof row.status_json === 'string') {
       try { status = JSON.parse(row.status_json); } catch { /* ignore */ }
@@ -711,9 +736,16 @@ router.get('/api/configs/vector-search', (req, res) => {
 
     res.json({
       enabled: !!row.enabled,
+      storageMode: row.storage_mode === 'qdrant' ? 'qdrant' : 'cloudflare',
       workerUrl: row.worker_url ?? '',
       authToken,
       authTokenStatus,
+      qdrant: {
+        url: row.qdrant_url ?? '',
+        apiKey: qdrantApiKey,
+        apiKeyStatus: qdrantApiKeyStatus,
+        collection: row.qdrant_collection ?? 'github_stars',
+      },
       embeddingConfigId: row.embedding_config_id ?? '',
       indexMode: row.index_mode ?? 'readme',
       readmeMaxChars: row.readme_max_chars ?? 6000,
@@ -737,6 +769,14 @@ router.put('/api/configs/vector-search', (req, res) => {
     const db = getDb();
     const { enabled, workerUrl, authToken, embeddingConfigId, indexMode, readmeMaxChars, status, lastSyncAt } = req.body as Record<string, unknown>;
     const { searchThreshold, searchTopK, enableHyDE, enableReranking, embeddingFormatVersion } = req.body as Record<string, unknown>;
+    const storageMode = req.body.storageMode === 'qdrant' ? 'qdrant' : 'cloudflare';
+    const qdrantInput = (req.body.qdrant && typeof req.body.qdrant === 'object' && !Array.isArray(req.body.qdrant))
+      ? req.body.qdrant as Record<string, unknown>
+      : {};
+    const qdrantUrl = typeof qdrantInput.url === 'string' ? qdrantInput.url.trim() : '';
+    const qdrantCollection = typeof qdrantInput.collection === 'string' && qdrantInput.collection.trim()
+      ? qdrantInput.collection.trim()
+      : 'github_stars';
 
     let encryptedToken = '';
     const hasAuthToken = Object.prototype.hasOwnProperty.call(req.body, 'authToken');
@@ -749,6 +789,18 @@ router.put('/api/configs/vector-search', (req, res) => {
       // Omitted or masked = reuse existing
       const existing = db.prepare('SELECT auth_token_encrypted FROM vector_search_configs WHERE id = ?').get('default') as Record<string, unknown> | undefined;
       encryptedToken = (existing?.auth_token_encrypted as string) ?? '';
+    }
+
+    let encryptedQdrantKey = '';
+    const qdrantApiKey = qdrantInput.apiKey;
+    const hasQdrantApiKey = Object.prototype.hasOwnProperty.call(qdrantInput, 'apiKey');
+    if (hasQdrantApiKey && qdrantApiKey === '') {
+      encryptedQdrantKey = '';
+    } else if (typeof qdrantApiKey === 'string' && qdrantApiKey && !qdrantApiKey.startsWith('***')) {
+      encryptedQdrantKey = encrypt(qdrantApiKey, config.encryptionKey);
+    } else {
+      const existing = db.prepare('SELECT qdrant_api_key_encrypted FROM vector_search_configs WHERE id = ?').get('default') as Record<string, unknown> | undefined;
+      encryptedQdrantKey = (existing?.qdrant_api_key_encrypted as string) ?? '';
     }
 
     const statusJson = status ? JSON.stringify(status) : null;
@@ -767,9 +819,9 @@ router.put('/api/configs/vector-search', (req, res) => {
       : null;
 
     db.prepare(`
-      INSERT OR REPLACE INTO vector_search_configs (id, enabled, worker_url, auth_token_encrypted, embedding_config_id, index_mode, readme_max_chars, search_threshold, search_top_k, enable_hyde, enable_reranking, embedding_format_version, status_json, last_sync_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-    `).run('default', enabled ? 1 : 0, workerUrl ?? '', encryptedToken, embeddingConfigId ?? '', mode, maxChars, threshold, topK, hyde, reranking, formatVersion, statusJson, lastSyncAt ?? null);
+      INSERT OR REPLACE INTO vector_search_configs (id, enabled, worker_url, auth_token_encrypted, embedding_config_id, index_mode, readme_max_chars, search_threshold, search_top_k, enable_hyde, enable_reranking, embedding_format_version, status_json, last_sync_at, storage_mode, qdrant_url, qdrant_api_key_encrypted, qdrant_collection, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `).run('default', enabled ? 1 : 0, workerUrl ?? '', encryptedToken, embeddingConfigId ?? '', mode, maxChars, threshold, topK, hyde, reranking, formatVersion, statusJson, lastSyncAt ?? null, storageMode, qdrantUrl, encryptedQdrantKey, qdrantCollection);
 
     res.json({ updated: true });
   } catch (err) {

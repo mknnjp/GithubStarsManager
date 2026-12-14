@@ -7,8 +7,8 @@ import {
   indexAllRepos,
   needsReindex,
   selectIndexableRepos,
-  VectorSearchService,
 } from '../../../services/vectorSearchService';
+import { createVectorStore } from '../../../services/vectorStoreFactory';
 import { createGitHubApiService } from '../../../services/githubApiFactory';
 import { findConflictingVectorProfile, normalizeVectorWorkerUrl } from '../../../services/profileStorage';
 import { useT } from '../../../i18n/useT';
@@ -24,8 +24,14 @@ export interface EmbeddingDraft {
 }
 
 export interface VectorWorkerDraft {
+  storageMode?: 'cloudflare' | 'qdrant';
   workerUrl: string;
   authToken: string;
+  qdrant?: {
+    url: string;
+    apiKey: string;
+    collection: string;
+  };
 }
 
 export interface VectorIndexDraft extends EmbeddingDraft, VectorWorkerDraft {
@@ -120,7 +126,11 @@ export const useVectorSearchActions = (): VectorSearchActions => {
     setTestingWorker(true);
     setWorkerTestResult(null);
     try {
-      const result = await new VectorSearchService(draft).testConnection();
+      const result = await createVectorStore({
+        ...state.vectorSearchConfig,
+        ...draft,
+        qdrant: draft.qdrant ?? state.vectorSearchConfig.qdrant,
+      }).testConnection();
       setWorkerTestResult(result);
       if (result.success) {
         state.setVectorSearchStatus({ connected: true, vectorCount: result.vectorCount, dimensions: result.dimensions });
@@ -135,16 +145,42 @@ export const useVectorSearchActions = (): VectorSearchActions => {
   const createClients = useCallback((draft: VectorIndexDraft) => {
     if (!activeConfig) return null;
     const embeddingClient = new EmbeddingClient({ ...activeConfig, ...draft, isActive: activeConfig.isActive });
-    const vectorService = new VectorSearchService({ workerUrl: draft.workerUrl, authToken: draft.authToken });
+    const vectorService = createVectorStore({
+      ...state.vectorSearchConfig,
+      ...draft,
+      qdrant: draft.qdrant ?? state.vectorSearchConfig.qdrant,
+    });
     const githubApi = state.githubToken ? createGitHubApiService(state.githubToken) : null;
     const readmeFetcher = githubApi
       ? (owner: string, repository: string, signal?: AbortSignal) => githubApi.getRepositoryReadme(owner, repository, signal)
       : undefined;
     return { embeddingClient, vectorService, readmeFetcher };
-  }, [activeConfig, state.githubToken]);
+  }, [activeConfig, state.githubToken, state.vectorSearchConfig]);
 
   const runIndex = useCallback(async (draft: VectorIndexDraft, incremental: boolean) => {
-    if (draft.workerUrl.trim()) {
+    const mode = draft.storageMode ?? state.vectorSearchConfig.storageMode ?? 'cloudflare';
+    if (mode === 'qdrant') {
+      const draftQdrant = draft.qdrant ?? state.vectorSearchConfig.qdrant;
+      const savedQdrant = state.vectorSearchConfig.qdrant;
+      if (
+        (draftQdrant?.url?.trim() ?? '') !== (savedQdrant?.url?.trim() ?? '')
+        || (draftQdrant?.collection?.trim() ?? '') !== (savedQdrant?.collection?.trim() ?? '')
+      ) {
+        state.setVectorIndexingState({
+          isIndexing: false,
+          phase: null,
+          phaseDone: 0,
+          phaseTotal: 0,
+          result: {
+            indexed: 0,
+            skipped: 0,
+            errors: 1,
+            error: t('vectorSearchSettings.worker-url-unsaved'),
+          },
+        });
+        return;
+      }
+    } else if (draft.workerUrl.trim()) {
       // Indexing writes vectors to the draft URL. If that differs from the saved
       // config the search path keeps querying the old worker, so require a save
       // first instead of silently filling a worker the app will not use.

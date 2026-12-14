@@ -138,6 +138,10 @@ export function initializeSchema(db: Database.Database): void {
       embedding_format_version INTEGER,
       status_json TEXT,
       last_sync_at TEXT,
+      storage_mode TEXT NOT NULL DEFAULT 'cloudflare',
+      qdrant_url TEXT NOT NULL DEFAULT '',
+      qdrant_api_key_encrypted TEXT NOT NULL DEFAULT '',
+      qdrant_collection TEXT NOT NULL DEFAULT 'github_stars',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -163,6 +167,10 @@ export function initializeSchema(db: Database.Database): void {
   addColumnIfMissing(db, 'vector_search_configs', 'enable_hyde', 'INTEGER DEFAULT 1');
   addColumnIfMissing(db, 'vector_search_configs', 'enable_reranking', 'INTEGER DEFAULT 1');
   addColumnIfMissing(db, 'vector_search_configs', 'embedding_format_version', 'INTEGER');
+  addColumnIfMissing(db, 'vector_search_configs', 'storage_mode', "TEXT NOT NULL DEFAULT 'cloudflare'");
+  addColumnIfMissing(db, 'vector_search_configs', 'qdrant_url', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(db, 'vector_search_configs', 'qdrant_api_key_encrypted', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(db, 'vector_search_configs', 'qdrant_collection', "TEXT NOT NULL DEFAULT 'github_stars'");
   addColumnIfMissing(db, 'repositories', 'vector_indexed_at', 'TEXT');
   addColumnIfMissing(db, 'repositories', 'license', 'TEXT');
   addColumnIfMissing(db, 'webdav_configs', 'custom_user_agent', 'TEXT');

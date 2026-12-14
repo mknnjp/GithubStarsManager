@@ -55,6 +55,7 @@ function configureDb(options: {
   repos?: Record<string, unknown>[];
   releases?: Record<string, unknown>[];
   vectorEnabled?: boolean;
+  vectorOverrides?: Record<string, unknown>;
 } = {}) {
   const repos = options.repos ?? [repoRow()];
   const releases = options.releases ?? [];
@@ -64,6 +65,7 @@ function configureDb(options: {
     worker_url: 'https://worker.example',
     auth_token_encrypted: 'worker-token',
     embedding_config_id: 'embedding-1',
+    ...options.vectorOverrides,
   };
   const embeddingConfig = {
     api_type: 'ollama',
@@ -150,6 +152,35 @@ describe('MCP provider discovery', () => {
     const workerBody = JSON.parse(fetchMock.mock.calls[1][1].body as string);
     expect(workerBody.topK).toBe(2);
     expect(workerBody.threshold).toBe(0.4);
+  });
+
+  it('queries a configured Qdrant collection with the Qdrant API contract', async () => {
+    configureDb({
+      vectorOverrides: {
+        storage_mode: 'qdrant',
+        qdrant_url: 'http://qdrant.example:6333',
+        qdrant_api_key_encrypted: 'qdrant-secret',
+        qdrant_collection: 'stars',
+      },
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ embeddings: [[0.1, 0.2]] }))
+      .mockResolvedValueOnce(jsonResponse({
+        result: [{ id: 1, score: 0.9, payload: { full_name: 'acme/alpha' } }],
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await provider.vectorSearch('retrieval', { topK: 2, threshold: 0.4 });
+    expect(result).toMatchObject({ available: true, matches: [{ id: 1, score: 0.9 }] });
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('http://qdrant.example:6333/collections/stars/points/search');
+    expect(init.headers).toMatchObject({ 'api-key': 'qdrant-secret' });
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      vector: [0.1, 0.2],
+      limit: 2,
+      score_threshold: 0.4,
+      with_payload: true,
+    });
   });
 
   it('retrieves at most 50 candidates before applying local vector filters', async () => {
